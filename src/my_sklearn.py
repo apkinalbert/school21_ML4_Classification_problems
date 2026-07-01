@@ -44,6 +44,24 @@ def my_ROC_AUC(y, y_pred_proba):
 def my_Gini(y, y_pred_proba):
     return 2 * my_ROC_AUC(y, y_pred_proba) - 1
 
+def my_Recall(y, y_pred):
+    pass
+
+def my_Precision(y, y_pred):
+    y = np.asarray(y)
+    y_pred = np.asarray(y_pred)
+
+    TP = ((y_pred == 1) & (y == 1)).sum()
+    FP = ((y_pred == 1) & (y == 0)).sum()
+
+    return TP / (TP + FP) 
+
+def my_F1(y, y_pred):
+    pass
+
+def my_AUC_PR(y, y_proba):
+    pass
+
 ###########################################################
 
 
@@ -100,7 +118,6 @@ class my_GaussianNB:
 class my_KNeighborsClassifier:
     def __init__(self, neighbors=5):
         self.X_train = None
-        self.train_norm = None
         self.y_train = None
         self.neighbors = neighbors
         self.classes = np.array([0, 1])
@@ -119,7 +136,6 @@ class my_KNeighborsClassifier:
         self.X_train = X.to_numpy()
         self.y_train = y.to_numpy()
 
-        self.train_norm = np.sum(self.X_train ** 2, axis=1)
 
     def predict_proba(self, X):
         self._check(X)
@@ -128,22 +144,16 @@ class my_KNeighborsClassifier:
 
         proba = np.zeros((len(X), len(self.classes)))
         
-        test_norm = np.sum(X ** 2, axis=1)
-        dot = X @ self.X_train.T
+        for i in range(len(X)):
+            distance = np.sum((self.X_train - X[i]) ** 2 ,axis=1)
+            ind = np.argpartition(distance, self.neighbors)[:self.neighbors]
+            labels = self.y_train[ind]
 
-        dist2 = test_norm[:, None] + self.train_norm[None, :] - 2 * dot
+            pos = np.sum(labels == 1)
+            neg = np.sum(labels == 0)
 
-        distances = np.sqrt(np.maximum(dist2, 0))
-
-        idx = np.argpartition(distances, self.neighbors, axis=1)[:, :self.neighbors]
-
-        labels = self.y_train[idx]
-
-        pos = np.sum(labels == 1, axis=1)
-        neg = np.sum(labels == 0, axis=1)
-
-        proba[:, 1] = pos / self.neighbors
-        proba[:, 0] = neg / self.neighbors
+            proba[i, 0] = neg / self.neighbors
+            proba[i, 1] = pos / self.neighbors
 
         return proba
 
@@ -155,12 +165,17 @@ class my_KNeighborsClassifier:
         return np.where(proba >= self.threshold, 1, 0)
 
 
-
 class my_LogisticRegression:
-    def __init__(self, l1_ratio=None, random_state=None):
+    def __init__(self, l1_ratio=None, random_state=None, learning_rate=0.01, epochs=400):
         self.l1_ratio = l1_ratio
         self.random = random_state
         self.threshold = 0.5
+        self.learning_rate = learning_rate
+        self.b = None
+        self.w = None
+        self.epochs = epochs
+        self.losses = []
+        self.patience = 6
 
     def _check(self, X, y=None):
         if not isinstance(X, pd.DataFrame):
@@ -168,14 +183,76 @@ class my_LogisticRegression:
         
         if y is not None and not isinstance(y, pd.Series):
             raise ValueError("Dependent variable must be pandas Series")
+        
+    def _nll(self, y, p):
+        p = np.clip(p, 1e-15, 1 - 1e-15)
+        return np.mean(- y * np.log(p) - (1 - y) * np.log(1 - p))
+    
+    def _sigmoid(self, a):
+        a = np.clip(a, -500, 500)
+        return 1 / (1 + np.exp(-a))
 
     def fit(self, X, y):
         self._check(X, y)
 
-        
+        rng = np.random.default_rng(seed=self.random)
+
+        X = np.asarray(X)
+        y = np.asarray(y)
+
+        n_features = X.shape[1]
+        self.w = np.zeros(n_features)
+        self.b = 0
+
+        counter = 0
+        best_loss = np.inf
+        best_w = self.w.copy()
+        best_b = self.b
+
+        for _ in range(self.epochs):
+            indices = rng.permutation(len(X))
+
+            X_shuffled = X[indices]
+            y_shuffled = y[indices]
+
+            for i in range(len(X_shuffled)):
+                x_i = X_shuffled[i]
+                y_i = y_shuffled[i]
+
+                a = x_i @ self.w + self.b
+                p = self._sigmoid(a)
+                error = (p - y_i)
+
+                self.w -= self.learning_rate * error * x_i
+                self.b -= self.learning_rate * error
+
+            p_all = self.predict_proba(X_shuffled)[:, 1]
+            loss = self._nll(y_shuffled, p_all)
+            self.losses.append(loss)
+
+            if loss < best_loss:
+                best_loss = loss
+                best_w = self.w.copy()
+                best_b = self.b
+                counter = 0
+            else:
+                counter += 1
+
+            if counter > self.patience:
+                self.w = best_w
+                self.b = best_b
+                break
+
 
     def predict_proba(self, X):
-        self._check(X)
+
+        X = np.asarray(X)
+
+        a = X @ self.w + self.b
+
+        p = self._sigmoid(a)
+        
+        return np.column_stack([1 - p, p])
 
     def predict(self, X):
         self._check(X)
@@ -183,4 +260,3 @@ class my_LogisticRegression:
         proba = self.predict_proba(X)[:, 1]
 
         return np.where(proba >= self.threshold, 1, 0)
-
