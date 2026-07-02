@@ -44,23 +44,70 @@ def my_ROC_AUC(y, y_pred_proba):
 def my_Gini(y, y_pred_proba):
     return 2 * my_ROC_AUC(y, y_pred_proba) - 1
 
-def my_Recall(y, y_pred):
-    pass
+def my_Recall(y, y_pred, zero_division=0):
+    y = np.asarray(y)
+    y_pred = np.asarray(y_pred)
 
-def my_Precision(y, y_pred):
+    TP = ((y_pred == 1) & (y == 1)).sum()
+    FN = ((y_pred == 0) & (y == 1)).sum()
+
+    if TP + FN == 0:
+        return zero_division
+
+    return TP / (TP + FN)
+
+def my_Precision(y, y_pred, zero_division=0):
     y = np.asarray(y)
     y_pred = np.asarray(y_pred)
 
     TP = ((y_pred == 1) & (y == 1)).sum()
     FP = ((y_pred == 1) & (y == 0)).sum()
 
+    if TP + FP == 0:
+        return zero_division
+
     return TP / (TP + FP) 
 
-def my_F1(y, y_pred):
-    pass
+def my_f1_score(y, y_pred, zero_division=0):
+    r = my_Recall(y, y_pred)
+    p = my_Precision(y, y_pred)
+
+    if p + r == 0:
+        return zero_division
+    else:
+        return 2 * p * r / (p + r)
 
 def my_AUC_PR(y, y_proba):
-    pass
+    df = pd.DataFrame({
+        'score' : y,
+        'proba' : y_proba
+    })
+
+    df = df.sort_values(by='proba', ascending=False).reset_index(drop=True)
+
+    positive = (df['score'] == 1).sum()
+    pos = 0
+    auc_pr = 0
+    recall = 0
+
+    ind = 0
+
+    while ind < len(df):
+        recall_prev = recall
+
+        current_proba = df.loc[ind, 'proba']
+
+        while ind < len(df) and np.isclose(current_proba, df.loc[ind, 'proba']):
+            if df.loc[ind, 'score'] == 1:
+                pos += 1
+            ind += 1
+
+        recall = pos / positive
+        precision = pos / ind 
+
+        auc_pr += (recall - recall_prev) * precision
+
+    return auc_pr.item()
 
 ###########################################################
 
@@ -166,10 +213,10 @@ class my_KNeighborsClassifier:
 
 
 class my_LogisticRegression:
-    def __init__(self, l1_ratio=None, random_state=None, learning_rate=0.01, epochs=400):
+    def __init__(self, l1_ratio=None, random_state=None, learning_rate=0.01, epochs=400, threshold=0.5):
         self.l1_ratio = l1_ratio
         self.random = random_state
-        self.threshold = 0.5
+        self.threshold = threshold
         self.learning_rate = learning_rate
         self.b = None
         self.w = None
